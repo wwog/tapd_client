@@ -97,9 +97,6 @@ export function SettingsPage(props: Props) {
               <Bot size={15} className="text-slate-400" />
               {t("settings.agent.title")}
             </h2>
-            <p className="mt-1 truncate text-ui-caption text-slate-500">
-              {t("settings.agent.hint")}
-            </p>
           </div>
           <Button
             size="sm"
@@ -119,9 +116,6 @@ export function SettingsPage(props: Props) {
               <Plug size={15} className="text-slate-400" />
               {t("settings.mcp.title")}
             </h2>
-            <p className="mt-1 truncate text-ui-caption text-slate-500">
-              {t("settings.mcp.hint")}
-            </p>
           </div>
           <Button
             size="sm"

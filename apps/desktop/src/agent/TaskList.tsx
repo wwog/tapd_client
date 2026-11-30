@@ -142,7 +142,9 @@ export function TaskList({ layout }: { layout: TaskListLayout }) {
   }
 
   const groups = ordered ? groupTasks(ordered, state.projects) : [];
-  const empty =
+  // No project and no session yet: the trailing「未关联项目」group still renders
+  // (with its +), which is the only way to start a free conversation.
+  const nothingYet =
     ordered !== null && ordered.length === 0 && !state.projects?.length;
 
   return (
@@ -182,90 +184,93 @@ export function TaskList({ layout }: { layout: TaskListLayout }) {
               {t("common.loading")}
             </div>
           )
-        ) : empty ? (
-          <div
-            className="px-2 py-8 text-center text-ui-caption text-slate-400"
-            title={t("agent.task.emptyHint")}
-          >
-            {t("agent.task.empty")}
-          </div>
         ) : (
-          groups.map((group) => {
-            const folded = collapsed.has(group.key);
-            const rows = folded ? [] : group.tasks;
-            return (
-              <section key={group.key} className="mt-1 first:mt-0">
-                {/* Hover and highlight belong to the whole group row: the
-                    「+」is part of the header, not a second hit target. */}
-                <div className="group/grp flex items-center gap-0.5 rounded px-1 py-1 transition hover:bg-overlay-soft">
-                  <button
-                    type="button"
-                    aria-expanded={!folded}
-                    onClick={() => toggleGroup(group.key)}
-                    className="flex min-w-0 flex-1 items-center gap-1 text-left text-ui-xs text-slate-400 transition group-hover/grp:text-slate-600"
-                  >
-                    <ChevronRight
-                      size={11}
-                      className={clsx(
-                        "shrink-0 transition-transform",
-                        !folded && "rotate-90",
-                      )}
-                    />
-                    <Folder size={12} className="shrink-0" />
-                    {/* The extra leading space is what row titles align to. */}
-                    <ScrollingName
-                      text={group.name}
-                      className="ml-1 min-w-0 flex-1"
-                    />
-                    <span className="shrink-0 tabular-nums text-ui-2xs text-slate-300">
-                      {group.tasks.length}
-                    </span>
-                  </button>
-                  <button
-                    type="button"
-                    title={t("agent.task.newInProject", { name: group.name })}
-                    aria-label={t("agent.task.newInProject", {
-                      name: group.name,
-                    })}
-                    onClick={() => {
-                      // The new row lands in this group; a folded group would
-                      // hide the session the click just created.
-                      if (collapsed.has(group.key)) toggleGroup(group.key);
-                      void agentActions.newSession(group.project ?? undefined);
-                    }}
-                    className="grid h-5 w-5 shrink-0 place-items-center rounded text-slate-400 transition group-hover/grp:text-slate-600 hover:bg-overlay hover:text-slate-900 active:bg-overlay-soft"
-                  >
-                    <Plus size={12} />
-                  </button>
-                </div>
-                {rows.length > 0 ? (
-                  // No guide line: the status glyph owns the left gutter, so
-                  // the row text still lines up with the project name and a
-                  // running spinner never shifts the title.
-                  <div className="flex flex-col gap-0.5">
-                    {rows.map((task) => (
-                      <TaskRow
-                        key={task.id}
-                        task={task}
-                        selected={task.id === state.selectedId}
-                        status={taskLiveStatus(state, task)}
-                        interrupted={taskInterrupted(state, task)}
-                        updatedAt={taskActivityAt(state, task)}
-                        pending={pending.get(task.id) ?? 0}
-                        model={
-                          state.sessions[task.id]?.usage.model || undefined
-                        }
-                        onDelete={setDeleting}
-                        onMenu={(target, x, y) =>
-                          setMenu({ task: target, x, y })
-                        }
+          <>
+            {groups.map((group) => {
+              const folded = collapsed.has(group.key);
+              const rows = folded ? [] : group.tasks;
+              return (
+                <section key={group.key} className="mt-1 first:mt-0">
+                  {/* Hover and highlight belong to the whole group row: the
+                      「+」is part of the header, not a second hit target. */}
+                  <div className="group/grp flex items-center gap-0.5 rounded px-1 py-1 transition hover:bg-overlay-soft">
+                    <button
+                      type="button"
+                      aria-expanded={!folded}
+                      onClick={() => toggleGroup(group.key)}
+                      className="flex min-w-0 flex-1 items-center gap-1 text-left text-ui-xs text-slate-400 transition group-hover/grp:text-slate-600"
+                    >
+                      <ChevronRight
+                        size={11}
+                        className={clsx(
+                          "shrink-0 transition-transform",
+                          !folded && "rotate-90",
+                        )}
                       />
-                    ))}
+                      <Folder size={12} className="shrink-0" />
+                      {/* The extra leading space is what row titles align to. */}
+                      <ScrollingName
+                        text={group.name}
+                        className="ml-1 min-w-0 flex-1"
+                      />
+                      <span className="shrink-0 tabular-nums text-ui-2xs text-slate-300">
+                        {group.tasks.length}
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      title={t("agent.task.newInProject", { name: group.name })}
+                      aria-label={t("agent.task.newInProject", {
+                        name: group.name,
+                      })}
+                      onClick={() => {
+                        // The new row lands in this group; a folded group would
+                        // hide the session the click just created.
+                        if (collapsed.has(group.key)) toggleGroup(group.key);
+                        void agentActions.newSession(group.project ?? undefined);
+                      }}
+                      className="grid h-5 w-5 shrink-0 place-items-center rounded text-slate-400 transition group-hover/grp:text-slate-600 hover:bg-overlay hover:text-slate-900 active:bg-overlay-soft"
+                    >
+                      <Plus size={12} />
+                    </button>
                   </div>
-                ) : null}
-              </section>
-            );
-          })
+                  {rows.length > 0 ? (
+                    // No guide line: the status glyph owns the left gutter, so
+                    // the row text still lines up with the project name and a
+                    // running spinner never shifts the title.
+                    <div className="flex flex-col gap-0.5">
+                      {rows.map((task) => (
+                        <TaskRow
+                          key={task.id}
+                          task={task}
+                          selected={task.id === state.selectedId}
+                          status={taskLiveStatus(state, task)}
+                          interrupted={taskInterrupted(state, task)}
+                          updatedAt={taskActivityAt(state, task)}
+                          pending={pending.get(task.id) ?? 0}
+                          model={
+                            state.sessions[task.id]?.usage.model || undefined
+                          }
+                          onDelete={setDeleting}
+                          onMenu={(target, x, y) =>
+                            setMenu({ task: target, x, y })
+                          }
+                        />
+                      ))}
+                    </div>
+                  ) : null}
+                </section>
+              );
+            })}
+            {nothingYet ? (
+              <div
+                className="px-2 pb-2 pt-1 pl-9 text-ui-caption text-slate-400"
+                title={t("agent.task.emptyHint")}
+              >
+                {t("agent.task.empty")}
+              </div>
+            ) : null}
+          </>
         )}
       </div>
       {menu ? (

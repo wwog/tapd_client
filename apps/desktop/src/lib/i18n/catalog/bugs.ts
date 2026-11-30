@@ -28,6 +28,11 @@ export const bugs = {
   ],
   "bugs.pager.previous": ["上一页", "Previous"],
   "bugs.pager.next": ["下一页", "Next"],
+  "bugs.projectDir.set": ["设置项目目录", "Set project folder"],
+  "bugs.projectDir.hint": [
+    "Agent 会话和缺陷修复需要一个本地项目目录；点击选择",
+    "Agent conversations and bug fixes need a local project folder; click to choose one",
+  ],
   "bugs.offlineSnapshot": ["离线数据 · 上次同步 {time}", "Offline data · Last synced {time}"],
   "bugs.loadFailed": ["缺陷加载失败", "Failed to load bugs"],
   "bugs.loadingList": ["正在读取缺陷列表", "Loading bug list"],

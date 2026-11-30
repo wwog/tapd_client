@@ -4,16 +4,8 @@ import type { Catalog } from "../types";
 export const settings = {
   // Settings page: runtime info and local data
   "settings.agent.title": ["Agent 配置", "Agent configuration"],
-  "settings.agent.hint": [
-    "模型、规则、集成与内置插件",
-    "Models, rules, integrations and built-in plugins",
-  ],
   "settings.agent.open": ["打开配置", "Open configuration"],
   "settings.mcp.title": ["MCP", "MCP"],
-  "settings.mcp.hint": [
-    "外部 AI 客户端接入、调用策略与审计",
-    "External AI clients, call policy and audit",
-  ],
   "settings.mcp.open": ["打开设置", "Open settings"],
   "settings.runtime.title": ["运行信息", "Runtime info"],
   "settings.runtime.reading": ["正在读取运行信息…", "Reading runtime info…"],

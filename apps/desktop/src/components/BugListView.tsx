@@ -31,6 +31,10 @@ import { BugListPager } from "./BugListPager";
 import { BugRowContextMenu, type BugRowMenu } from "./BugRowContextMenu";
 import { BugTable } from "./BugTable";
 import { BugTableToolbar } from "./BugTableToolbar";
+import { FolderPicker } from "./FolderPicker";
+import { agentActions } from "../agent/store";
+import { bindProjectDir, useProjectRepoPath } from "../lib/projectDir";
+import { showToast } from "../lib/toast";
 import {
   DEFAULT_SORT,
   loadColumns,
@@ -98,6 +102,14 @@ function BugListViewImpl(props: Props) {
   // Workflow tasks of this project, from the app-wide feed. The per-row
   // status line reads this snapshot; running/queued rows are hidden here.
   const feed = useTaskFeed();
+  // The project's local folder: agent sessions and worktree fixes need one, so
+  // the status bar says so and binds it in place instead of sending the user
+  // through 项目管理. `null` = still loading, "" = not bound.
+  const repoPath = useProjectRepoPath(workspace?.id);
+  const [pickingDir, setPickingDir] = useState(false);
+  /** Set right after a binding so the hint clears without a config re-read. */
+  const [boundDir, setBoundDir] = useState<string | null>(null);
+  const missingDir = repoPath === "" && !boundDir;
   const projectEntries = useMemo(
     () => workspaceEntries(feed, workspace?.id),
     [feed, workspace?.id],
@@ -578,6 +590,27 @@ function BugListViewImpl(props: Props) {
         loading={loading}
         onRefresh={() => setReloadTick((tick) => tick + 1)}
         onPageChange={setPageNo}
+        missingDir={missingDir}
+        onSetDir={() => setPickingDir(true)}
+      />
+
+      <FolderPicker
+        open={pickingDir}
+        title={t("settings.projects.pickerTitle")}
+        description={t("settings.projects.pickerDesc")}
+        onCancel={() => setPickingDir(false)}
+        onSelect={(path) => {
+          setPickingDir(false);
+          if (!workspace) return;
+          void bindProjectDir(workspace.id, path)
+            .then(() => {
+              setBoundDir(path);
+              // The Agent page's project groups and the tab's「新建会话」read
+              // this list, so a folder bound here shows up without a reload.
+              void agentActions.refreshProjects();
+            })
+            .catch((error) => showToast("error", String(error)));
+        }}
       />
 
       {rowMenu ? (
