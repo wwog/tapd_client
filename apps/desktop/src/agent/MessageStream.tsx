@@ -824,8 +824,8 @@ export function MessageStream({ visible = true }: { visible?: boolean }) {
                 }))}
                 locale={locale}
               />
-              {/* 「立即」 waits for the running turn's next step; behind a long
-                  tool call that is not instant, so the bubble says so. */}
+              {/* Only the degraded「立即」lands here: the running turn refused to
+                  stop, so the text waits for its next step. */}
               {item.steer ? (
                 <span className="pr-1 text-ui-2xs text-slate-400">
                   {t("agent.queue.steeringPending")}

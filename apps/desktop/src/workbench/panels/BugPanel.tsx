@@ -16,6 +16,7 @@ export function BugPanel({ active }: PanelProps) {
         loading={bug.loading}
         error={bug.error}
         exporting={bug.exporting}
+        exportProgress={bug.exportProgress}
         lastExport={bug.lastExport}
         onOpenWeb={bug.onOpenWeb}
         onCopy={bug.onCopy}

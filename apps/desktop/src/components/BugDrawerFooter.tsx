@@ -1,6 +1,6 @@
 import { Download, UserPlus } from "lucide-react";
 
-import type { BugDetail, ExportResult } from "../lib/api";
+import type { BugDetail, ExportProgress, ExportResult } from "../lib/api";
 import { formatBytes } from "../lib/format";
 import { t } from "../lib/i18n";
 import { EnqueueControl } from "../agent/EnqueuePopover";
@@ -12,6 +12,8 @@ type Props = {
   /** The single write action currently in flight (claim/comment/field/status). */
   busy: string | null;
   exporting: boolean;
+  /** Latest progress frame while `exporting`; a static spinner otherwise. */
+  exportProgress: ExportProgress | null;
   lastExport: ExportResult | null;
   onOpenPath: (path: string) => void;
   onCopy: (text: string) => void;
@@ -26,12 +28,33 @@ export function BugDrawerFooter(props: Props) {
     mine,
     busy,
     exporting,
+    exportProgress,
     lastExport,
     onOpenPath,
     onCopy,
     onClaim,
     onExport,
   } = props;
+
+  // A large attachment can take minutes; the label then says which file and
+  // how far it got, so the button never reads as a dead spinner.
+  const exportLabel = !exporting
+    ? t("bugs.export")
+    : !exportProgress
+      ? t("bugs.exporting")
+      : exportProgress.phase === "fetch"
+        ? t("bugs.exportFetching")
+        : t("bugs.exportingItem", {
+            index: String(exportProgress.index),
+            total: String(exportProgress.total),
+            size: formatBytes(exportProgress.bytes),
+          });
+  const exportTitle =
+    exporting && exportProgress?.phase === "media" && exportProgress.filename
+      ? exportProgress.length > 0
+        ? `${exportProgress.filename} · ${formatBytes(exportProgress.bytes)} / ${formatBytes(exportProgress.length)}`
+        : `${exportProgress.filename} · ${formatBytes(exportProgress.bytes)}`
+      : undefined;
 
   return (
     <div data-component="BugDrawerFooter" className="shrink-0 border-t border-slate-100 bg-surface px-4 py-3">
@@ -105,9 +128,11 @@ export function BugDrawerFooter(props: Props) {
           variant="secondary"
           icon={<Download size={13} />}
           loading={exporting}
+          title={exportTitle}
+          className="tabular-nums"
           onClick={() => onExport(detail)}
         >
-          {exporting ? t("bugs.exporting") : t("bugs.export")}
+          {exportLabel}
         </Button>
       </div>
     </div>

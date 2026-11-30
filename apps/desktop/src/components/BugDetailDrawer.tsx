@@ -14,6 +14,7 @@ import {
   type BugDetail,
   type BugTransitionChoice,
   type BugTransitionInfo,
+  type ExportProgress,
   type ExportResult,
   type OpenMediaMode,
   type WorkspaceMember,
@@ -45,6 +46,8 @@ type Props = {
   loading: boolean;
   error: string | null;
   exporting: boolean;
+  /** Latest progress frame for the bug being exported, if any. */
+  exportProgress: ExportProgress | null;
   lastExport: ExportResult | null;
   onOpenWeb: (url: string) => void;
   onCopy: (text: string) => void;
@@ -81,6 +84,7 @@ function BugDetailDrawerImpl(props: Props) {
     loading,
     error,
     exporting,
+    exportProgress,
     lastExport,
     onOpenWeb,
     onCopy,
@@ -447,6 +451,7 @@ function BugDetailDrawerImpl(props: Props) {
             mine={mine}
             busy={busy}
             exporting={exporting}
+            exportProgress={exportProgress}
             lastExport={lastExport}
             onOpenPath={onOpenPath}
             onCopy={onCopy}

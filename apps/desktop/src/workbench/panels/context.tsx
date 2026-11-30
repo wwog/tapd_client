@@ -8,7 +8,13 @@
  */
 import { createContext, useContext } from "react";
 
-import type { BugDetail, ExportResult, OpenMediaMode, WorkspaceMember } from "../../lib/api";
+import type {
+  BugDetail,
+  ExportProgress,
+  ExportResult,
+  OpenMediaMode,
+  WorkspaceMember,
+} from "../../lib/api";
 import type { ToastFn } from "../../lib/feature";
 import type { TerminalMeta } from "../../lib/terminal";
 import type { PanelOpenSpec, PanelRef } from "../layout/types";
@@ -19,6 +25,8 @@ export type BugPanelServices = {
   loading: boolean;
   error: string | null;
   exporting: boolean;
+  /** Latest `export://progress` frame for the bug being exported. */
+  exportProgress: ExportProgress | null;
   lastExport: ExportResult | null;
   me: string | null;
   members: WorkspaceMember[];

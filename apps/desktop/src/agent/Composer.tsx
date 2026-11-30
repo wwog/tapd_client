@@ -197,6 +197,9 @@ export function Composer() {
     images: ComposerImage[];
   } | null>(null);
   const editorRef = useRef<HTMLTextAreaElement | null>(null);
+  /** Guards a send that is already in flight; state alone is stale between
+   *  two key events in the same tick (a double ⌘Enter used to send twice). */
+  const sendingRef = useRef(false);
   /** What the composer held before a queued item was loaded for editing. */
   const editStash = useRef<
     Record<string, { text: string; images: ComposerImage[] } | undefined>
@@ -733,30 +736,47 @@ export function Composer() {
     return updated;
   };
 
-  /** Hands the current draft to the runtime now (idle / 立即发送). */
+  /**
+   * Hands the current draft to the runtime now (idle / 立即发送). `interrupt`
+   * is 「立即」 while a reply streams: the unfinished turn is aborted first, so
+   * the message starts at once instead of waiting behind the old answer.
+   */
   const deliverNow = async (
     payloadText: string,
     payloadImages: ComposerImage[],
+    interrupt = false,
   ): Promise<void> => {
-    setSending(true);
-    const accepted = await agentActions.sendPrompt(
-      payloadText,
-      payloadImages.map((image) => ({
-        data: image.data,
-        mimeType: image.mediaType,
-        name: image.name,
-      })),
-      payloadImages.map((image) => ({
-        name: image.name,
-        mediaType: image.mediaType,
-        src: image.src,
-      })),
-    );
-    if (accepted) {
-      clearDraft();
-      clearImages();
+    if (sendingRef.current) return;
+    sendingRef.current = true;
+    // From the task pane (or the review section) a message means "keep
+    // editing": show the transcript first, so the reply lands where the reader
+    // can follow it.
+    if (task && (reviewing || paneView === "task")) {
+      agentActions.setTaskView(task.id, "chat");
     }
-    setSending(false);
+    setSending(true);
+    const ipcImages = payloadImages.map((image) => ({
+      data: image.data,
+      mimeType: image.mediaType,
+      name: image.name,
+    }));
+    const pendingImages = payloadImages.map((image) => ({
+      name: image.name,
+      mediaType: image.mediaType,
+      src: image.src,
+    }));
+    try {
+      const accepted = interrupt
+        ? await agentActions.interruptPrompt(payloadText, ipcImages, pendingImages)
+        : await agentActions.sendPrompt(payloadText, ipcImages, pendingImages);
+      if (accepted) {
+        clearDraft();
+        clearImages();
+      }
+    } finally {
+      sendingRef.current = false;
+      setSending(false);
+    }
   };
 
   /** Queue items handed to the runtime but not echoed yet still mean a reply
@@ -767,14 +787,11 @@ export function Composer() {
   const busy = running || sending || pendingCount > 0;
 
   /** Holds the draft for after this reply; the queue keeps it editable. */
-  const queueDraft = async (sendNow: boolean) => {
-    const session = state.selectedId;
-    if (!session) return;
+  const queueDraft = async () => {
     const id = agentActions.enqueuePrompt(text, queueImages());
     if (!id) return;
     clearDraft();
     clearImages();
-    if (sendNow) await agentActions.sendQueuedNow(session, id);
   };
 
   /** Delivers an idle draft. Only `submit`'s non-queue paths call this, so a
@@ -782,12 +799,6 @@ export function Composer() {
   const send = async () => {
     const hasImages = attachments.length > 0;
     if (block !== null || sending || (!text.trim() && !hasImages)) return;
-    // From the task pane (or the review section) a message means "keep
-    // editing": show the transcript first, so the reply lands where the reader
-    // can follow it.
-    if (task && (reviewing || paneView === "task")) {
-      agentActions.setTaskView(task.id, "chat");
-    }
     // ZCode asks before a manual send discards a paused queue.
     if (queuePaused && queue.length > 0) {
       setSendConfirm({ text, images: attachments });
@@ -802,9 +813,9 @@ export function Composer() {
    * dsh does with text it cannot resolve.
    *
    * While a reply is streaming, a plain send joins the queue instead of
-   * interrupting the turn (ZCode's 队列 behaviour); the modified shortcut
-   * (`sendNow`) steers it into the running turn right away, exactly like
-   * ZCode's 「立即」.
+   * interrupting the turn (ZCode's 队列 behaviour). The modified shortcut
+   * (`sendNow`) aborts the unfinished reply and sends at once — the reader's
+   * 「立即」, not a steer that waits for the old turn's next step.
    */
   const submit = async (sendNow = false) => {
     const draft = text.trim();
@@ -818,8 +829,10 @@ export function Composer() {
       // An image-only prompt has no command line to route. While a reply is on
       // its way it still joins the queue like any other message.
       if (attachments.length > 0) {
-        if (busy) await queueDraft(sendNow);
-        else await send();
+        if (busy) {
+          if (sendNow) await deliverNow(text, attachments, true);
+          else await queueDraft();
+        } else await send();
       }
       return;
     }
@@ -844,7 +857,8 @@ export function Composer() {
       return;
     }
     if (busy) {
-      await queueDraft(sendNow);
+      if (sendNow) await deliverNow(text, attachments, true);
+      else await queueDraft();
       return;
     }
     await send();

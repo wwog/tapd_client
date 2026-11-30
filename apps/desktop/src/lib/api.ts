@@ -410,6 +410,21 @@ export type ExportResult = {
   warnings: string[];
 };
 
+/**
+ * One `export://progress` frame. `fetch` = reading the bug from TAPD, `media` =
+ * downloading file `index` of `total` (`length` is 0 when TAPD omitted it).
+ */
+export type ExportProgress = {
+  workspaceId: string;
+  bugId: string;
+  phase: "fetch" | "media";
+  index: number;
+  total: number;
+  filename: string;
+  bytes: number;
+  length: number;
+};
+
 export const api = {
   appInfo: () => invoke<AppInfo>("app_info"),
   sessionShow: () => invoke<void>("session_show"),

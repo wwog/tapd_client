@@ -4,15 +4,19 @@
 //! Directory naming lives in [`paths`], a single asset transfer in
 //! [`download`] and the fix prompt in [`prompt`]; this file only sequences them.
 
-use std::{collections::HashSet, time::Duration};
+use std::{
+    collections::HashSet,
+    time::{Duration, Instant},
+};
 
 use serde::Serialize;
+use serde_json::json;
 use tapd_core::{
     export::{collect_media, MediaAsset},
     tapd::BugDetail,
 };
 use tapd_i18n::{tr, tr_args};
-use tauri::{AppHandle, Manager, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 
 use crate::{media, session, state::SharedState};
 
@@ -25,6 +29,14 @@ use download::download_one;
 use paths::{bug_export_dir, bug_reference, workspace_label};
 
 const MAX_TOTAL_BYTES: u64 = 300 * 1024 * 1024;
+
+/// Progress while an export runs: TAPD attachments can be tens of megabytes,
+/// so the footer shows the current file instead of a static "exporting" label.
+pub const EVENT_PROGRESS: &str = "export://progress";
+
+/// How often `download_one` may report bytes for one file. Whole-file events
+/// (bytes == length) always go through.
+const PROGRESS_INTERVAL: Duration = Duration::from_millis(250);
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -54,8 +66,40 @@ pub async fn run_export(
     bug_id: &str,
     workspace_name: Option<String>,
 ) -> Result<ExportResult, String> {
+    // Fetching the detail and its change pages talks to TAPD and can take a
+    // while; without this the footer would sit on an unexplained spinner.
+    emit_progress(app, workspace_id, bug_id, "fetch", 0, 0, "", 0, 0);
     let detail = crate::commands::bugs::fetch_bug_detail(app, workspace_id, bug_id).await?;
     export_detail(app, paths, workspace_id, workspace_name, &detail).await
+}
+
+/// One progress frame. `phase` is `fetch` (reading the bug) or `media`
+/// (downloading file `index` of `total`); `length` is 0 when TAPD did not say.
+#[allow(clippy::too_many_arguments)]
+fn emit_progress(
+    app: &AppHandle,
+    workspace_id: &str,
+    bug_id: &str,
+    phase: &str,
+    index: usize,
+    total: usize,
+    filename: &str,
+    bytes: u64,
+    length: u64,
+) {
+    let _ = app.emit(
+        EVENT_PROGRESS,
+        json!({
+            "workspaceId": workspace_id,
+            "bugId": bug_id,
+            "phase": phase,
+            "index": index,
+            "total": total,
+            "filename": filename,
+            "bytes": bytes,
+            "length": length,
+        }),
+    );
 }
 
 /// Writes the package for an already-fetched bug.
@@ -88,6 +132,7 @@ pub(crate) async fn export_detail(
         .map_err(|error| error.to_string())?;
 
     let media = collect_media(detail);
+    let total = media.len();
     let cache_dir = crate::media_cache::dir(paths);
     let mut assets: Vec<MediaAsset> = Vec::new();
     let mut warnings: Vec<String> = Vec::new();
@@ -102,6 +147,41 @@ pub(crate) async fn export_detail(
         }
 
         media_index += 1;
+        // TAPD states the size in the bug detail: show the file immediately,
+        // before the request even reaches the headers.
+        emit_progress(
+            app,
+            workspace_id,
+            &detail.summary.id,
+            "media",
+            media_index,
+            total,
+            &item.filename_hint,
+            0,
+            item.size,
+        );
+        let mut last_emit = Instant::now() - PROGRESS_INTERVAL;
+        let mut on_progress = |bytes: u64, length: u64| {
+            // `length` is 0 for a chunked response; throttle those too instead
+            // of emitting one frame per chunk. A known-size completion always
+            // goes through.
+            let complete = length > 0 && bytes >= length;
+            if !complete && last_emit.elapsed() < PROGRESS_INTERVAL {
+                return;
+            }
+            last_emit = Instant::now();
+            emit_progress(
+                app,
+                workspace_id,
+                &detail.summary.id,
+                "media",
+                media_index,
+                total,
+                &item.filename_hint,
+                bytes,
+                length,
+            );
+        };
         match download_one(
             &client,
             &cookie,
@@ -110,6 +190,7 @@ pub(crate) async fn export_detail(
             &assets_dir,
             &cache_dir,
             &mut used_names,
+            &mut on_progress,
         )
         .await
         {

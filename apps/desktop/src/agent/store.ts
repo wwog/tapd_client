@@ -61,8 +61,9 @@ export type AgentTeamView = "chat" | "board";
 export type PendingPrompt = {
   text: string;
   images?: { name?: string; mediaType: string; src: string }[];
-  /** 「立即」: waiting for the running turn's next step (engine steer). The
-   *  transcript marks it, because it may take a while behind a tool call. */
+  /** A degraded「立即」: the running turn refused to stop, so the message was
+   *  steered into it at its next step. The transcript marks it, because behind
+   *  a long tool call that is not instant. */
   steer?: boolean;
 };
 
@@ -1317,9 +1318,9 @@ function storedQueueItems(raw: unknown[]): QueuedPrompt[] {
 }
 
 /**
- * Hands one queue item to the runtime. `resetLive` is false when the current
- * turn keeps streaming (steer / 立即): wiping the overlay there would erase the
- * answer the queue is supposed to follow.
+ * Hands one queue item to the runtime. `resetLive` is false only for the
+ * degraded steer path (the old turn keeps streaming): wiping the overlay there
+ * would erase the answer the item is being injected into.
  */
 async function dispatchQueued(
   sessionId: string,
@@ -1389,10 +1390,10 @@ function dropPendingPrompt(sessionId: string, text: string): void {
 }
 
 /**
- * 「立即」 while a turn is running: hands the item to the engine's steer path,
- * which injects it at the running turn's next step (ZCode's 「立即」). Returns
- * false when the bridge is offline or the frame was rejected, so the caller can
- * fall back to a normal follow-up instead of dropping the message.
+ * Degraded「立即」: the running turn refused to stop after a cancel, so the
+ * message is handed to the engine's steer path and injected at that turn's
+ * next step. Returns false when the bridge is offline or the frame was
+ * rejected, so the caller can put the item back instead of dropping it.
  *
  * The live overlay is kept: the answer being steered into must not disappear.
  */
@@ -1506,6 +1507,32 @@ function requeueFront(
       : state.queuePause,
   }));
   persistQueue(sessionId);
+}
+
+/** Drops the pause banner once a new round starts; items keep their order. */
+function clearQueuePause(sessionId: string): void {
+  if (agentStore.get().queuePause[sessionId] === undefined) return;
+  update((state) => {
+    const queuePause = { ...state.queuePause };
+    delete queuePause[sessionId];
+    return { ...state, queuePause };
+  });
+  persistQueue(sessionId);
+}
+
+/**
+ * Waits for a cancelled turn to actually end, so the next prompt is admitted as
+ * a fresh turn instead of landing behind the one it replaces. Returns false on
+ * timeout (the turn refused to stop); the caller then steers instead of losing
+ * the message.
+ */
+async function waitForIdle(sessionId: string, timeoutMs = 3000): Promise<boolean> {
+  const deadline = Date.now() + timeoutMs;
+  while (isSessionRunning(agentStore.get(), sessionId)) {
+    if (Date.now() >= deadline) return false;
+    await new Promise((resolve) => window.setTimeout(resolve, 40));
+  }
+  return true;
 }
 
 /**
@@ -2433,8 +2460,8 @@ export const agentActions = {
 
   /**
    * 「立即」: send this item now, ahead of the rest of the queue. A running turn
-   * receives it as a steer (injected at the next step, like ZCode); otherwise
-   * it is an ordinary prompt that starts the next turn.
+   * is aborted and the item starts a fresh turn; when it refuses to stop the
+   * item is steered into it instead of being dropped.
    */
   sendQueuedNow: async (sessionId: string, id: string): Promise<void> => {
     if (queueSends.has(sessionId)) return;
@@ -2454,14 +2481,23 @@ export const agentActions = {
       },
     }));
     const running = isSessionRunning(agentStore.get(), sessionId);
-    const delivered = running
-      ? (await dispatchSteer(sessionId, item)) ||
-        (await dispatchQueued(sessionId, item, false))
-      : await dispatchQueued(sessionId, item, true);
+    // A running turn is aborted, not steered into: 「立即」 means this message
+    // starts now instead of waiting for the old reply's next step.
+    let delivered: boolean;
+    if (running) {
+      await agentActions.cancelTurn(sessionId);
+      delivered = (await waitForIdle(sessionId))
+        ? await dispatchQueued(sessionId, item, true)
+        : (await dispatchSteer(sessionId, item)) ||
+          (await dispatchQueued(sessionId, item, false));
+    } else {
+      delivered = await dispatchQueued(sessionId, item, true);
+    }
     queueSends.delete(sessionId);
     if (queueGenerationOf(sessionId) === generation) {
       queueInFlight.delete(sessionId);
-      if (!delivered) requeueFront(sessionId, item, "error");
+      if (delivered) clearQueuePause(sessionId);
+      else requeueFront(sessionId, item, "error");
       persistQueue(sessionId, true);
     }
   },
@@ -2575,6 +2611,61 @@ export const agentActions = {
       }
       setError(error);
       return false;
+    }
+  },
+
+  /**
+   * 「立即」 while a turn runs: abort the unfinished reply, wait for the engine
+   * to end it, then send this prompt as the next turn. The engine's `steer`
+   * waits for the running turn's next step, which is why a message that asked
+   * to run now still appeared behind the old answer; this stops the old turn
+   * first instead. If the turn refuses to stop, the message is steered into it
+   * rather than dropped.
+   */
+  interruptPrompt: async (
+    text: string,
+    images: DshPromptImage[] = [],
+    pendingImages: PendingPrompt["images"] = [],
+  ): Promise<boolean> => {
+    const sessionId = agentStore.get().selectedId;
+    if (!sessionId || !isSessionRunning(agentStore.get(), sessionId)) {
+      return agentActions.sendPrompt(text, images, pendingImages);
+    }
+
+    // Blocks the queue drain that a turn ending at this very moment would
+    // trigger: two prompts admitted at once would race in the engine. A queue
+    // dispatch already in flight gets a moment to finish first.
+    const queueDeadline = Date.now() + 2000;
+    while (queueSends.has(sessionId) && Date.now() < queueDeadline) {
+      await new Promise((resolve) => window.setTimeout(resolve, 20));
+    }
+    if (queueSends.has(sessionId)) return false;
+    queueSends.add(sessionId);
+    try {
+      await agentActions.cancelTurn(sessionId);
+      if (await waitForIdle(sessionId)) {
+        return await agentActions.sendPrompt(text, images, pendingImages);
+      }
+
+      // The turn would not stop in time; steering delivers the words instead of
+      // dropping them, even though the old reply keeps running.
+      const item: QueuedPrompt = {
+        id: queuedId(),
+        text: text.trim(),
+        ...(images.length > 0
+          ? {
+              images: images.map((image, index) => ({
+                ...(image.name ? { name: image.name } : {}),
+                mediaType: image.mimeType,
+                data: image.data,
+                src: pendingImages[index]?.src ?? "",
+              })),
+            }
+          : {}),
+      };
+      return await dispatchSteer(sessionId, item);
+    } finally {
+      queueSends.delete(sessionId);
     }
   },
 

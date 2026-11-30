@@ -1003,6 +1003,7 @@ export default function App() {
       loading: detailPane.loading,
       error: detailPane.error,
       exporting: detailPane.exporting,
+      exportProgress: detailPane.exportProgress,
       lastExport: detailPane.lastExport,
       me: context?.user.nick ?? info.me,
       members: detailPane.members,

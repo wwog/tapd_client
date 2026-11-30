@@ -143,6 +143,11 @@ export const bugs = {
     ({ first, count }) => `${first} and ${Number(count) - 1} more`,
   ],
   "bugs.exporting": ["导出中…", "Exporting…"],
+  "bugs.exportFetching": ["读取缺陷…", "Reading bug…"],
+  "bugs.exportingItem": [
+    "导出中 {index}/{total} · {size}",
+    "Exporting {index}/{total} · {size}",
+  ],
   "bugs.export": ["导出", "Export"],
 
   // -------------------------------------------------------------- comments

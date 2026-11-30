@@ -4,6 +4,7 @@ import {
   api,
   type BugDetail,
   type BugSummary,
+  type ExportProgress,
   type ExportResult,
   type WorkspaceContext,
   type WorkspaceMember,
@@ -12,6 +13,7 @@ import { cacheApi } from "../lib/cache";
 import type { ToastFn } from "../lib/feature";
 import { t } from "../lib/i18n";
 import { ensureMembers, useMembers } from "../lib/members";
+import { useTauriEvent } from "../lib/tauriEvent";
 
 export type UseDetailPaneOptions = {
   workspaceId: string;
@@ -54,10 +56,19 @@ export function useDetailPane({
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailError, setDetailError] = useState<string | null>(null);
   const [exporting, setExporting] = useState(false);
+  const [exportProgress, setExportProgress] = useState<ExportProgress | null>(null);
   const [lastExport, setLastExport] = useState<ExportResult | null>(null);
+  /** The bug the footer's export button is working on; progress frames for any
+   *  other bug (an MCP `get_bug`, a second attempt) are ignored. */
+  const exportBugRef = useRef<string | null>(null);
   /** Read inside stable callbacks without re-creating them on every detail load. */
   const detailRef = useRef<BugDetail | null>(null);
   detailRef.current = detail;
+
+  useTauriEvent<ExportProgress>("export://progress", (payload) => {
+    if (exportBugRef.current !== payload.bugId) return;
+    setExportProgress(payload);
+  });
 
   const openPanelRef = useRef(openPanel);
   openPanelRef.current = openPanel;
@@ -263,6 +274,8 @@ export function useDetailPane({
   const handleExport = useCallback(
     async (target: BugDetail) => {
       setExporting(true);
+      setExportProgress(null);
+      exportBugRef.current = target.id;
       try {
         const name =
           context?.workspaces.find((item) => item.id === target.workspaceId)?.name ??
@@ -274,6 +287,8 @@ export function useDetailPane({
       } catch (error) {
         showToast("error", String(error));
       } finally {
+        exportBugRef.current = null;
+        setExportProgress(null);
         setExporting(false);
       }
     },
@@ -300,6 +315,7 @@ export function useDetailPane({
     loading: detailLoading,
     error: detailError,
     exporting,
+    exportProgress,
     lastExport,
     members: detailMembers,
     membersLoading: Boolean(membersLoading[detail?.workspaceId ?? workspaceId]),

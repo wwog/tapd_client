@@ -19,6 +19,7 @@ pub(super) async fn download_one(
     assets_dir: &Path,
     cache_dir: &Path,
     used_names: &mut HashSet<String>,
+    on_progress: &mut (dyn FnMut(u64, u64) + Send),
 ) -> Result<MediaAsset, String> {
     let download_url = download_url_for(&item.url);
 
@@ -26,6 +27,7 @@ pub(super) async fn download_one(
     // same resource. Reuse it instead of downloading it again.
     if let Some(cached) = media_cache::get(cache_dir, &download_url) {
         if let Ok(bytes) = std::fs::read(&cached.path) {
+            on_progress(bytes.len() as u64, bytes.len() as u64);
             return save_asset(
                 item,
                 index,
@@ -43,13 +45,11 @@ pub(super) async fn download_one(
         .header(reqwest::header::ACCEPT, "*/*");
     // Bug bodies can reference third-party images. The TAPD session cookie
     // must never follow those: it would hand the whole session to that host.
-    // Bug bodies can reference third-party images. The TAPD session cookie
-    // must never follow those: it would hand the whole session to that host.
     if crate::commands::open::is_tapd_media_url(&download_url) {
         request = request.header(reqwest::header::COOKIE, cookie);
     }
 
-    let response = request
+    let mut response = request
         .send()
         .await
         .map_err(|error| error.to_string())?;
@@ -70,14 +70,24 @@ pub(super) async fn download_one(
     if length > media::MAX_FILE_BYTES {
         return Err(tr("app.file.large").to_string());
     }
+    on_progress(0, length);
 
-    let bytes = response
-        .bytes()
+    // Streamed rather than `bytes()` so a long attachment reports progress and
+    // an oversize body is cut off before the whole thing is buffered.
+    let mut bytes: Vec<u8> = Vec::with_capacity(
+        usize::try_from(length.min(media::MAX_FILE_BYTES)).unwrap_or(0),
+    );
+    while let Some(chunk) = response
+        .chunk()
         .await
-        .map_err(|error| error.to_string())?;
-
-    if bytes.len() as u64 > media::MAX_FILE_BYTES {
-        return Err(tr("app.file.large").to_string());
+        .map_err(|error| error.to_string())?
+    {
+        bytes.extend_from_slice(&chunk);
+        let downloaded = bytes.len() as u64;
+        if downloaded > media::MAX_FILE_BYTES {
+            return Err(tr("app.file.large").to_string());
+        }
+        on_progress(downloaded, length);
     }
 
     // TAPD returns a short placeholder instead of the file when the URL or
@@ -202,12 +212,30 @@ mod tests {
         };
         let client = reqwest::Client::new();
 
-        let first = download_one(&client, "", &item, 1, &assets, &cache, &mut HashSet::new())
-            .await
-            .expect("first download");
-        let second = download_one(&client, "", &item, 1, &assets, &cache, &mut HashSet::new())
-            .await
-            .expect("cached export");
+        let first = download_one(
+            &client,
+            "",
+            &item,
+            1,
+            &assets,
+            &cache,
+            &mut HashSet::new(),
+            &mut |_, _| {},
+        )
+        .await
+        .expect("first download");
+        let second = download_one(
+            &client,
+            "",
+            &item,
+            1,
+            &assets,
+            &cache,
+            &mut HashSet::new(),
+            &mut |_, _| {},
+        )
+        .await
+        .expect("cached export");
 
         assert_eq!(hits.load(Ordering::SeqCst), 1, "only one HTTP request");
         assert_eq!(first.content_type, "image/png");
